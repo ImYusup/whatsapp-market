@@ -39,8 +39,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      product,
       ...result,
+      product,
     });
   } catch (error) {
     return NextResponse.json(
