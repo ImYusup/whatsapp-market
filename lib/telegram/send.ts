@@ -17,6 +17,8 @@ export async function sendTelegramSignal(text: string) {
       text,
       parse_mode: "HTML",
       disable_web_page_preview: true,
+      // Cron signals are paid content: block forward/save/screenshot.
+      protect_content: true,
     }),
   });
 

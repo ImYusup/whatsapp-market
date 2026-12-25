@@ -6,7 +6,16 @@ import { sendTelegramMessage } from "@/lib/telegram/bot";
 import { MSG } from "@/lib/telegram/commands-text";
 import { formatSignalTelegram, formatTfSummary } from "@/lib/telegram/format";
 import { getLastSignal, getAllLastSignals } from "@/lib/telegram/signals-store";
-import { isActiveTelegramUser } from "@/lib/telegram/access";
+import {
+  getTelegramSubscriptionStatuses,
+  isActiveTelegramUser,
+} from "@/lib/telegram/access";
+import {
+  getChannelConfig,
+  productFromInviteName,
+  PRODUCT_KEYS,
+  type ProductKey,
+} from "@/lib/telegram/channels";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,7 +27,8 @@ export const runtime = "nodejs";
 async function saveTelegramUserId(
   subscriberId: string,
   telegramUserId: string,
-  inviteLinkName: string
+  inviteLinkName: string,
+  product: ProductKey = "trendsignal"
 ) {
   const email = process.env.GOOGLE_CLIENT_EMAIL;
   const key = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n");
@@ -39,7 +49,7 @@ async function saveTelegramUserId(
 
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId: sheetId,
-    range: "Subscribers!A:H",
+    range: "Subscribers!A:J",
   });
 
   const rows = res.data.values || [];
@@ -51,24 +61,36 @@ async function saveTelegramUserId(
     if (rowSubscriberId === subscriberId) {
       const rowNumber = i + 1;
 
+      // F: telegram_user_id (shared by both products)
+      // G/H: trendsignal invite/joined, I/J: a1signal invite/joined.
+      // Update F separately so joining one channel never overwrites
+      // the other product's invite/joined columns.
+      const joinedAt = new Date().toISOString();
+      const inviteRange =
+        product === "a1signal"
+          ? `Subscribers!I${rowNumber}:J${rowNumber}`
+          : `Subscribers!G${rowNumber}:H${rowNumber}`;
+
       await sheets.spreadsheets.values.update({
         spreadsheetId: sheetId,
-        range: `Subscribers!F${rowNumber}:H${rowNumber}`,
+        range: `Subscribers!F${rowNumber}`,
+        valueInputOption: "USER_ENTERED",
+        requestBody: { values: [[telegramUserId]] },
+      });
+
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: sheetId,
+        range: inviteRange,
         valueInputOption: "USER_ENTERED",
         requestBody: {
-          values: [
-            [
-              telegramUserId,           // F: telegram_user_id
-              inviteLinkName,           // G: invite_link_name
-              new Date().toISOString(), // H: joined_at
-            ],
-          ],
+          values: [[inviteLinkName, joinedAt]],
         },
       });
 
       console.log("✅ telegram_user_id saved:", {
         subscriberId,
         telegramUserId,
+        product,
         rowNumber,
       });
       return;
@@ -91,7 +113,9 @@ function parseCommand(text: string): { cmd: string; args: string } {
 }
 
 async function requireActive(chatId: number, userId: number) {
-  const ok = await isActiveTelegramUser(userId);
+  // Bot signal commands are TrendSignal-only; an A1Signal-only
+  // subscriber must not receive them.
+  const ok = await isActiveTelegramUser(userId, "trendsignal");
   if (!ok) {
     await sendTelegramMessage(chatId, MSG.needSub);
     return false;
@@ -144,13 +168,15 @@ export async function POST(req: NextRequest) {
         oldStatus !== "member" &&
         oldStatus !== "administrator"
       ) {
-        // Format invite name dari subscription API: SUB-{subscriberId}
-        if (inviteName.startsWith("SUB-")) {
-          const subscriberId = inviteName.replace(/^SUB-/, "");
+        // Invite names: SUB-{subscriberId} (TrendSignal),
+        // A1-{subscriberId} (A1Signal).
+        const parsed = productFromInviteName(inviteName);
+        if (parsed) {
           await saveTelegramUserId(
-            subscriberId,
+            parsed.subscriberId,
             String(userId),
-            inviteName
+            inviteName,
+            parsed.product
           );
         } else {
           console.warn(
@@ -196,13 +222,25 @@ export async function POST(req: NextRequest) {
         break;
 
       case "status": {
-        const active = await isActiveTelegramUser(userId);
-        await sendTelegramMessage(
-          chatId,
-          active
-            ? "✅ Status: <b>ACTIVE</b>\nUse /signal for latest data."
-            : "❌ Status: <b>NOT ACTIVE</b>\nUse /subscribe."
-        );
+        const statuses = await getTelegramSubscriptionStatuses(userId);
+        const lines = ["<b>Your subscription status</b>", ""];
+        for (const key of PRODUCT_KEYS) {
+          const config = getChannelConfig(key);
+          const st = statuses[key];
+          lines.push(
+            st.active
+              ? `✅ <b>${config.displayName}</b>: ACTIVE until ${
+                  st.expiredAt
+                    ? new Date(st.expiredAt).toLocaleDateString("en-GB", {
+                        timeZone: "Asia/Jakarta",
+                      })
+                    : "-"
+                }`
+              : `❌ <b>${config.displayName}</b>: NOT ACTIVE`
+          );
+        }
+        lines.push("", "Use /subscribe for payment info.");
+        await sendTelegramMessage(chatId, lines.join("\n"));
         break;
       }
 

@@ -16,6 +16,8 @@ export async function sendTelegramMessage(
       text,
       parse_mode: "HTML",
       disable_web_page_preview: true,
+      // Paid content by default; callers may override via extra.
+      protect_content: true,
       ...extra,
     }),
     cache: "no-store",

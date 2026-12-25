@@ -22,6 +22,7 @@ export type SubscriptionMessage = {
   phone: string;
   name: string;
   expiredAt: string;
+  productName?: string;
 };
 
 // ============================================================
@@ -373,6 +374,7 @@ export type InviteMessage = {
   phone: string;
   name: string;
   inviteLink: string;
+  productName?: string;
 };
 
 function formatDateEN(iso: string): string {
@@ -389,6 +391,25 @@ function formatDateEN(iso: string): string {
 
 /** New subscribe — temporary text (switch to template after Meta approves) */
 export async function sendSubscriptionActivatedInvite(data: InviteMessage) {
+  const isA1 = (data.productName || "").toLowerCase().includes("a1");
+  if (isA1) {
+    const text = [
+      `Hello ${data.name || "Customer"},`,
+      "",
+      "Your *A1Signal By WebBotPro* subscription is now active ✅",
+      "",
+      "Please join the private A1Signal Telegram channel using this invitation link (single-use, valid for 48 hours):",
+      "",
+      data.inviteLink,
+      "",
+      "Inside, admin posts manual micro-market updates and entry positions. Please keep the content confidential — screenshots and forwarding are restricted.",
+      "",
+      "💻 At WebBotPro, we provide digital solutions to help your business grow.",
+      "🌐 Visit our Website: webbotpro.com",
+    ].join("\n");
+    return sendWhatsAppText({ to: data.phone, text });
+  }
+
   const result = await sendWhatsAppTemplate({
     to: data.phone,
     templateName: WHATSAPP_TEMPLATES.SUBSCRIPTION_ACTIVATED_INVITE,
@@ -432,7 +453,7 @@ export async function sendAlreadyActiveText(data: SubscriptionMessage) {
   const text = `
 Hello ${data.name || "Customer"},
 
-Your subscription is still active until *${expired}*.
+Your ${data.productName ? `*${data.productName}* ` : ""}subscription is still active until *${expired}*.
 
 You do not need to subscribe again.
 
@@ -452,7 +473,7 @@ export async function sendRenewedText(data: SubscriptionMessage) {
 Hello ${data.name || "Customer"},
 
 Renewal successful ✅
-Your subscription is now active until *${expired}*.
+Your ${data.productName ? `*${data.productName}* ` : ""}subscription is now active until *${expired}*.
 
 💻 At WebBotPro, we provide digital solutions to help your business grow.
 🌐 Visit our Website: webbotpro.com
@@ -468,15 +489,17 @@ export async function sendStatusText(data: {
   name: string;
   status: "ACTIVE" | "EXPIRED" | "NOT_SUBSCRIBED";
   expiredAt?: string | null;
+  productName?: string;
 }) {
+  const productLabel = data.productName ? `*${data.productName}* ` : "";
   let text = "";
 
   if (data.status === "NOT_SUBSCRIBED") {
     text = `
 Hello ${data.name || "Customer"},
 
-You are not registered yet.
-Type *SUBSCRIBE* to start your Market Signal subscription.
+You are not registered yet${data.productName ? ` for ${productLabel.trim()}` : ""}.
+Type *SUBSCRIBE* to see the available packages.
 
 💻 At WebBotPro, we provide digital solutions to help your business grow.
 🌐 Visit our Website: webbotpro.com
@@ -486,8 +509,8 @@ Type *SUBSCRIBE* to start your Market Signal subscription.
     text = `
 Hello ${data.name || "Customer"},
 
-Your subscription has *EXPIRED*.
-Type *RENEW* to extend it.
+Your ${productLabel}subscription has *EXPIRED*.
+Type *RENEW* to see how to extend it.
 
 💻 At WebBotPro, we provide digital solutions to help your business grow.
 🌐 Visit our Website: webbotpro.com
@@ -498,7 +521,7 @@ Type *RENEW* to extend it.
     text = `
 Hello ${data.name || "Customer"},
 
-Status: *ACTIVE*
+${data.productName ? `${productLabel}status` : "Status"}: *ACTIVE*
 Valid until: *${expired}*
 
 💻 At WebBotPro, we provide digital solutions to help your business grow.

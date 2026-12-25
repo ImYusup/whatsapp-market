@@ -11,6 +11,12 @@ import {
   sendSubscriptionActivatedInvite,
 } from "@/lib/whatsapp/sender";
 import { generateInviteLink } from "@/lib/telegram/invite";
+import {
+  getChannelConfig,
+  normalizeProduct,
+  productFromSheetCell,
+  type ProductKey,
+} from "@/lib/telegram/channels";
 
 // ============================================================
 // ENV
@@ -127,7 +133,10 @@ async function findSubscriber(phone: string) {
 // FIND ACTIVE SUBSCRIPTION
 // ============================================================
 
-async function findActiveSubscription(subscriberId: string) {
+async function findActiveSubscription(
+  subscriberId: string,
+  product: ProductKey = "trendsignal"
+) {
   const rows = await readSheet(SHEETS.subscriptions);
   if (rows.length <= 1) return null;
 
@@ -140,6 +149,7 @@ async function findActiveSubscription(subscriberId: string) {
     const status = row[4] || "";
 
     if (rowSubscriberId !== subscriberId || status !== "ACTIVE") continue;
+    if (productFromSheetCell(row[5]) !== product) continue;
 
     const expiration = new Date(expiredAt);
     if (Number.isNaN(expiration.getTime())) continue;
@@ -151,6 +161,7 @@ async function findActiveSubscription(subscriberId: string) {
         startAt: row[2] || "",
         expiredAt,
         status,
+        product,
       };
     }
   }
@@ -161,7 +172,11 @@ async function findActiveSubscription(subscriberId: string) {
 // SUBSCRIBE (sheet only — WA dikirim di POST handler)
 // ============================================================
 
-async function subscribe(phone: string, name: string) {
+async function subscribe(
+  phone: string,
+  name: string,
+  product: ProductKey = "trendsignal"
+) {
   const now = new Date();
   let subscriber = await findSubscriber(phone);
   let subscriberCreated = false;
@@ -190,13 +205,17 @@ async function subscribe(phone: string, name: string) {
     console.log("✅ SUBSCRIBER CREATED:", subscriber.subscriberId);
   }
 
-  const activeSubscription = await findActiveSubscription(subscriber.subscriberId);
+  const activeSubscription = await findActiveSubscription(
+    subscriber.subscriberId,
+    product
+  );
 
   if (activeSubscription) {
     console.log("ℹ️ SUBSCRIPTION ALREADY ACTIVE");
     return {
       ok: true,
       action: "ALREADY_ACTIVE" as const,
+      product,
       subscriber,
       subscription: activeSubscription,
       subscriberCreated,
@@ -212,6 +231,7 @@ async function subscribe(phone: string, name: string) {
     startAt: startAt.toISOString(),
     expiredAt: expiredAt.toISOString(),
     status: "ACTIVE",
+    product,
   };
 
   await appendSheet(SHEETS.subscriptions, [
@@ -221,6 +241,7 @@ async function subscribe(phone: string, name: string) {
       subscription.startAt,
       subscription.expiredAt,
       subscription.status,
+      subscription.product,
     ],
   ]);
 
@@ -229,6 +250,7 @@ async function subscribe(phone: string, name: string) {
   return {
     ok: true,
     action: "SUBSCRIBED" as const,
+    product,
     subscriber,
     subscription,
     subscriberCreated,
@@ -239,16 +261,16 @@ async function subscribe(phone: string, name: string) {
 // RENEW
 // ============================================================
 
-async function renew(phone: string) {
+async function renew(phone: string, product: ProductKey = "trendsignal") {
   const subscriber = await findSubscriber(phone);
 
   if (!subscriber) {
-    return { ok: false, action: "SUBSCRIBER_NOT_FOUND" as const };
+    return { ok: false, action: "SUBSCRIBER_NOT_FOUND" as const, product };
   }
 
   const rows = await readSheet(SHEETS.subscriptions);
   if (rows.length <= 1) {
-    return { ok: false, action: "SUBSCRIPTION_NOT_FOUND" as const };
+    return { ok: false, action: "SUBSCRIPTION_NOT_FOUND" as const, product };
   }
 
   let latestSubscription: {
@@ -258,11 +280,13 @@ async function renew(phone: string) {
     startAt: string;
     expiredAt: string;
     status: string;
+    product: ProductKey;
   } | null = null;
 
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i];
     if ((row[1] || "") !== subscriber.subscriberId) continue;
+    if (productFromSheetCell(row[5]) !== product) continue;
 
     latestSubscription = {
       rowNumber: i + 1,
@@ -271,12 +295,17 @@ async function renew(phone: string) {
       startAt: row[2] || "",
       expiredAt: row[3] || "",
       status: row[4] || "",
+      product,
     };
   }
 
   if (!latestSubscription) {
-    return { ok: false, action: "SUBSCRIPTION_NOT_FOUND" as const };
+    return { ok: false, action: "SUBSCRIPTION_NOT_FOUND" as const, product };
   }
+
+  const wasExpired =
+    latestSubscription.status !== "ACTIVE" ||
+    new Date(latestSubscription.expiredAt) <= new Date();
 
   const now = new Date();
   const oldExpiredAt = new Date(latestSubscription.expiredAt);
@@ -287,10 +316,10 @@ async function renew(phone: string) {
 
   await sheets.spreadsheets.values.update({
     spreadsheetId: GOOGLE_SHEET_ID!,
-    range: `${SHEETS.subscriptions}!D${latestSubscription.rowNumber}:E${latestSubscription.rowNumber}`,
+    range: `${SHEETS.subscriptions}!D${latestSubscription.rowNumber}:F${latestSubscription.rowNumber}`,
     valueInputOption: "USER_ENTERED",
     requestBody: {
-      values: [[newExpiredAt.toISOString(), "ACTIVE"]],
+      values: [[newExpiredAt.toISOString(), "ACTIVE", product]],
     },
   });
 
@@ -303,12 +332,15 @@ async function renew(phone: string) {
       newExpiredAt.toISOString(),
       now.toISOString(),
       "SUCCESS",
+      product,
     ],
   ]);
 
   return {
     ok: true,
     action: "RENEWED" as const,
+    product,
+    wasExpired,
     subscriber,
     subscription: {
       ...latestSubscription,
@@ -322,24 +354,39 @@ async function renew(phone: string) {
 // STATUS
 // ============================================================
 
-async function getStatus(phone: string) {
+async function getStatus(phone: string, product: ProductKey = "trendsignal") {
   const subscriber = await findSubscriber(phone);
 
   if (!subscriber) {
     return {
       ok: true,
       action: "NOT_SUBSCRIBED" as const,
+      product,
       subscriber: null,
       subscription: null,
     };
   }
 
-  const subscription = await findActiveSubscription(subscriber.subscriberId);
+  const subscription = await findActiveSubscription(
+    subscriber.subscriberId,
+    product
+  );
 
   if (!subscription) {
+    const rows = await readSheet(SHEETS.subscriptions);
+    const everSubscribed = rows
+      .slice(1)
+      .some(
+        (row) =>
+          (row[1] || "") === subscriber.subscriberId &&
+          productFromSheetCell(row[5]) === product
+      );
     return {
       ok: true,
-      action: "EXPIRED" as const,
+      action: everSubscribed
+        ? ("EXPIRED" as const)
+        : ("NOT_SUBSCRIBED" as const),
+      product,
       subscriber,
       subscription: null,
     };
@@ -348,6 +395,7 @@ async function getStatus(phone: string) {
   return {
     ok: true,
     action: "ACTIVE" as const,
+    product,
     subscriber,
     subscription,
   };
@@ -380,13 +428,34 @@ async function safeNotify(
 export async function POST(req: NextRequest) {
   console.log("========== SUBSCRIPTION API ==========");
 
+  // Admin-only: require Bearer ADMIN_SECRET (falls back to CRON_SECRET).
+  const adminSecret = process.env.ADMIN_SECRET || process.env.CRON_SECRET;
+  if (adminSecret) {
+    const auth = req.headers.get("authorization") || "";
+    if (auth !== `Bearer ${adminSecret}`) {
+      return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+  }
+
   try {
     const body = await req.json();
     const action = String(body?.action || "").trim().toUpperCase();
     const phone = normalizePhone(String(body?.phone || ""));
     const name = normalizeName(body?.name);
+    const product = normalizeProduct(body?.product);
+    const productName = product ? getChannelConfig(product).displayName : "";
 
-    console.log("SUBSCRIPTION REQUEST:", { action, phone, name });
+    console.log("SUBSCRIPTION REQUEST:", { action, phone, name, product });
+
+    if (!product) {
+      return Response.json(
+        {
+          ok: false,
+          error: "Unknown product. Use trendsignal or a1signal.",
+        },
+        { status: 400 }
+      );
+    }
 
     if (!phone) {
       return Response.json({ ok: false, error: "Phone is required" }, { status: 400 });
@@ -407,7 +476,7 @@ export async function POST(req: NextRequest) {
     // SUBSCRIBE
     // ========================================================
     if (action === "SUBSCRIBE") {
-      const result = await subscribe(phone, name);
+      const result = await subscribe(phone, name, product);
 
       // Sudah aktif → tidak generate link baru
       if (result.action === "ALREADY_ACTIVE") {
@@ -416,6 +485,7 @@ export async function POST(req: NextRequest) {
             phone: result.subscriber.phone,
             name: result.subscriber.name || name || "Customer",
             expiredAt: result.subscription.expiredAt,
+            productName,
           })
         );
         return Response.json({ ...result, notification });
@@ -429,9 +499,10 @@ export async function POST(req: NextRequest) {
 
       const notification = await safeNotify(async () => {
         const invite = await generateInviteLink({
+          product,
           memberLimit: 1,
           expireHours: 48,
-          name: `SUB-${result.subscriber.subscriberId}`,
+          name: `${getChannelConfig(product).invitePrefix}${result.subscriber.subscriberId}`,
         });
 
         inviteMeta = {
@@ -445,6 +516,7 @@ export async function POST(req: NextRequest) {
           phone: result.subscriber.phone,
           name: result.subscriber.name || name || "Customer",
           inviteLink: invite.inviteLink,
+          productName,
         });
       });
 
@@ -459,7 +531,7 @@ export async function POST(req: NextRequest) {
     // RENEW
     // ========================================================
     if (action === "RENEW") {
-      const result = await renew(phone);
+      const result = await renew(phone, product);
 
       if (
         result.action === "SUBSCRIBER_NOT_FOUND" ||
@@ -470,20 +542,48 @@ export async function POST(req: NextRequest) {
             phone,
             name: name || "Customer",
             status: "NOT_SUBSCRIBED",
+            productName,
           })
         );
         return Response.json({ ...result, notification });
       }
 
       if (result.ok && result.action === "RENEWED") {
-        const notification = await safeNotify(() =>
-          sendRenewedText({
-            phone: result.subscriber!.phone,
-            name: result.subscriber!.name || name || "Customer",
-            expiredAt: result.subscription!.expiredAt,
-          })
-        );
-        return Response.json({ ...result, notification });
+        // If it had already expired, the user was kicked (+unbanned),
+        // so they need a fresh invite link for this product's channel.
+        let inviteMeta: {
+          inviteLink?: string;
+          expireAtIso?: string | null;
+        } = {};
+
+        const notification = await safeNotify(async () => {
+          if (result.wasExpired) {
+            const invite = await generateInviteLink({
+              product,
+              memberLimit: 1,
+              expireHours: 48,
+              name: `${getChannelConfig(product).invitePrefix}${result.subscriber!.subscriberId}`,
+            });
+            inviteMeta = {
+              inviteLink: invite.inviteLink,
+              expireAtIso: invite.expireAtIso,
+            };
+            await sendSubscriptionActivatedInvite({
+              phone: result.subscriber!.phone,
+              name: result.subscriber!.name || name || "Customer",
+              inviteLink: invite.inviteLink,
+              productName,
+            });
+          } else {
+            await sendRenewedText({
+              phone: result.subscriber!.phone,
+              name: result.subscriber!.name || name || "Customer",
+              expiredAt: result.subscription!.expiredAt,
+              productName,
+            });
+          }
+        });
+        return Response.json({ ...result, invite: inviteMeta, notification });
       }
 
       return Response.json(result, { status: result.ok ? 200 : 400 });
@@ -493,7 +593,7 @@ export async function POST(req: NextRequest) {
     // STATUS
     // ========================================================
     if (action === "STATUS") {
-      const result = await getStatus(phone);
+      const result = await getStatus(phone, product);
 
       const notification = await safeNotify(async () => {
         if (result.action === "NOT_SUBSCRIBED") {
@@ -501,12 +601,14 @@ export async function POST(req: NextRequest) {
             phone,
             name: name || "Customer",
             status: "NOT_SUBSCRIBED",
+            productName,
           });
         } else if (result.action === "EXPIRED") {
           await sendStatusText({
             phone,
             name: result.subscriber?.name || name || "Customer",
             status: "EXPIRED",
+            productName,
           });
         } else {
           await sendStatusText({
@@ -514,6 +616,7 @@ export async function POST(req: NextRequest) {
             name: result.subscriber?.name || name || "Customer",
             status: "ACTIVE",
             expiredAt: result.subscription?.expiredAt,
+            productName,
           });
         }
       });

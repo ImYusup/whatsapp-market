@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import { kickTelegramUser } from "@/lib/telegram/kick";
+import { productFromSheetCell } from "@/lib/telegram/channels";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
     // 1. Ambil subscriptions
     const subRes = await sheets.spreadsheets.values.get({
       spreadsheetId: sheetId,
-      range: "Subscriptions!A:E",
+      range: "Subscriptions!A:F",
     });
     const subRows = subRes.data.values || [];
 
@@ -68,6 +69,8 @@ export async function GET(request: Request) {
       const subscriberId = row[1] || "";
       const expiredAt = row[3] || "";
       const status = row[4] || "";
+      // Column F = product; blank/legacy rows are trendsignal.
+      const product = productFromSheetCell(row[5]);
 
       if (status !== "ACTIVE") continue;
 
@@ -89,6 +92,7 @@ export async function GET(request: Request) {
         results.push({
           subscriptionId,
           subscriberId,
+          product,
           kicked: false,
           reason: "no_telegram_user_id",
         });
@@ -96,18 +100,23 @@ export async function GET(request: Request) {
       }
 
       try {
-        await kickTelegramUser(tg.userId);
+        // Kick only from this product's channel + discussion group.
+        // A still-active other package is left untouched.
+        const kick = await kickTelegramUser(tg.userId, product);
         results.push({
           subscriptionId,
           subscriberId,
+          product,
           telegramUserId: tg.userId,
           kicked: true,
+          kickResults: kick.results,
         });
         console.log("✅ Kicked:", tg.userId);
       } catch (err) {
         results.push({
           subscriptionId,
           subscriberId,
+          product,
           telegramUserId: tg.userId,
           kicked: false,
           error: err instanceof Error ? err.message : String(err),

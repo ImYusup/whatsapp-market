@@ -2,15 +2,15 @@
 
 import { NextRequest } from "next/server";
 
-import {
-  renew,
-  getSubscriptionStatus,
-} from "@/lib/subscription/service";
+import { getSubscriptionStatus } from "@/lib/subscription/service";
 
 import {
-  isValidAction,
-  normalizeAction,
-} from "@/lib/subscription/validator";
+  getChannelConfig,
+  getPriceLabel,
+  parseProductFromText,
+  PRODUCT_KEYS,
+  type ProductKey,
+} from "@/lib/telegram/channels";
 
 import {
   sendText,
@@ -25,25 +25,87 @@ const VERIFY_TOKEN = process.env.VERIFY_TOKEN;
 // PAYMENT / SUBSCRIPTION MESSAGE
 // ============================================================
 
-const SUBSCRIPTION_PAYMENT_MESSAGE = [
-  "Hello! 👋",
-  "",
-  "To receive *Gold (XAU/USD)* and *Cryptocurrency* market signals, please subscribe first.",
-  "",
-  "💰 *Subscription Fee: Rp 100.000/month*",
-  "",
-  "💳 *PLEASE COMPLETE PAYMENT*",
+// Payment destinations are shared by both packages. They live in this
+// one array only; buildPaymentMessage() reuses them per product.
+const PAYMENT_DESTINATION_LINES = [
   "1. BCA – 7390748013 : Yusup Juniadi",
   "2. BRI – 205801004408532 : Yusup Juniadi",
   "3. SeaBank – 901356079886 : Yusup Juniadi",
   "4. E-Wallet: DANA/ShopeePay : 081289066999",
   "5. Crypto (USDT) — just message admin, we’ll send the network details.",
+];
+
+const PAYMENT_CONFIRMATION_LINE = "https://wa.me/6285975149508";
+
+function buildPaymentMessage(product: ProductKey): string {
+  const config = getChannelConfig(product);
+  const intro =
+    product === "a1signal"
+      ? [
+          "🎯 *A1Signal By WebBotPro*",
+          "",
+          "Manual micro-market updates and entry positions, posted directly by admin in a private Telegram channel.",
+        ]
+      : [
+          "📈 *TrendSignal by WebBotPro*",
+          "",
+          "To receive *Gold (XAU/USD)* and *Cryptocurrency* market signals, please subscribe first.",
+        ];
+
+  return [
+    "Hello! 👋",
+    "",
+    ...intro,
+    "",
+    `💰 *Subscription Fee: ${getPriceLabel(product)}*`,
+    "",
+    "💳 *PLEASE COMPLETE PAYMENT*",
+    ...PAYMENT_DESTINATION_LINES,
+    "",
+    "📸 After payment, send the *payment proof* to admin and mention the package name:",
+    `*${config.displayName}*`,
+    "📞 Payment confirmation:",
+    PAYMENT_CONFIRMATION_LINE,
+    "",
+    `After payment is confirmed, your ${config.displayName} account will be activated and you will receive a private Telegram channel invite.`,
+    "",
+    "💻 At WebBotPro, we provide digital solutions to help your business grow.",
+    "🌐 Visit our Website: webbotpro.com",
+  ].join("\n");
+}
+
+function buildPackageMenu(action: "SUBSCRIBE" | "RENEW"): string {
+  return [
+    "Hello! 👋",
+    "",
+    "We have *two separate packages*. Please choose one:",
+    "",
+    "📈 *TrendSignal by WebBotPro*",
+    "Automated Gold (XAU/USD) & Crypto signals (15M · 30M · 1H).",
+    `💰 ${getPriceLabel("trendsignal")}`,
+    `Send: *${action} TRENDSIGNAL*`,
+    "",
+    "🎯 *A1Signal By WebBotPro*",
+    "Manual micro-market updates and entry positions by admin.",
+    `💰 ${getPriceLabel("a1signal")}`,
+    `Send: *${action} A1SIGNAL*`,
+    "",
+    "Each package has its own subscription and private Telegram channel.",
+    "",
+    "💻 At WebBotPro, we provide digital solutions to help your business grow.",
+    "🌐 Visit our Website: webbotpro.com",
+  ].join("\n");
+}
+
+const HELP_MESSAGE = [
+  "❌ Unknown command.",
   "",
-  "📸 After payment, send the *payment proof* to admin.",
-  "📞 Payment confirmation:",
-  "https://wa.me/6285975149508",
-  "",
-  "After payment is confirmed, your account will be activated and you will receive a private Telegram channel invite.",
+  "Available commands:",
+  "• *SUBSCRIBE TRENDSIGNAL* – automated Gold & Crypto signals",
+  "• *SUBSCRIBE A1SIGNAL* – manual micro-market / entry updates by admin",
+  "• *RENEW TRENDSIGNAL* / *RENEW A1SIGNAL*",
+  "• *STATUS* – status of both packages",
+  "• *STATUS TRENDSIGNAL* / *STATUS A1SIGNAL*",
   "",
   "💻 At WebBotPro, we provide digital solutions to help your business grow.",
   "🌐 Visit our Website: webbotpro.com",
@@ -544,6 +606,14 @@ export async function POST(req: NextRequest) {
 
 // ============================================================
 // HANDLE SUBSCRIPTION COMMAND
+// Commands:
+//   SUBSCRIBE / RENEW            -> package-choice menu
+//   SUBSCRIBE TRENDSIGNAL|A1SIGNAL (alias A1)
+//   RENEW TRENDSIGNAL|A1SIGNAL
+//   STATUS                       -> both packages
+//   STATUS TRENDSIGNAL|A1SIGNAL  -> one package
+// Activation stays manual: client pays, admin activates via
+// POST /api/subscription with the matching product.
 // ============================================================
 
 async function handleSubscriptionCommand(
@@ -551,133 +621,111 @@ async function handleSubscriptionCommand(
   command: string,
   name = ""
 ) {
-  const action = normalizeAction(command);
+  const action = (command || "").trim().split(/\s+/)[0]?.toUpperCase() || "";
+  const product = parseProductFromText(command);
 
-  console.log("📌 SUBSCRIPTION COMMAND:", { phone, name, action });
+  console.log("📌 SUBSCRIPTION COMMAND:", { phone, name, action, product });
 
-  let subscriptionStatus;
-
-  try {
-    subscriptionStatus = await getSubscriptionStatus(phone);
-    console.log(
-      "📊 CURRENT SUBSCRIPTION STATUS:",
-      JSON.stringify(subscriptionStatus, null, 2)
-    );
-  } catch (error) {
-    console.error("❌ FAILED TO CHECK SUBSCRIPTION:", error);
-    throw error;
+  if (!["SUBSCRIBE", "RENEW", "STATUS"].includes(action)) {
+    return sendText(phone, HELP_MESSAGE);
   }
 
-  const displayName =
-    subscriptionStatus.subscriber?.name || name || "Customer";
-
-  // ==========================================================
-  // INVALID / UNKNOWN COMMAND
-  // ==========================================================
-  if (!isValidAction(action)) {
-    if (subscriptionStatus.action === "NOT_SUBSCRIBED") {
-      return sendText(phone, SUBSCRIPTION_PAYMENT_MESSAGE);
-    }
-
-    if (subscriptionStatus.action === "EXPIRED") {
-      return sendText(
-        phone,
-        [
-          "⚠️ Your subscription has expired.",
-          "",
-          "Send *RENEW* to extend your subscription.",
-        ].join("\n")
-      );
-    }
-
-    return sendText(
-      phone,
-      [
-        "❌ Unknown command.",
-        "",
-        "Available commands:",
-        "• STATUS",
-        "• RENEW",
-        "• SUBSCRIBE",
-        "",
-        "💻 At WebBotPro, we provide digital solutions to help your business grow.",
-        "🌐 Visit our Website: webbotpro.com",
-        "📲 WhatsApp: wa.me/628597519508"
-      ].join("\n")
-    );
+  // Plain SUBSCRIBE / RENEW: ask which package.
+  if ((action === "SUBSCRIBE" || action === "RENEW") && !product) {
+    return sendText(phone, buildPackageMenu(action));
   }
 
-  // ==========================================================
-  // SUBSCRIBE
-  // ==========================================================
+  // STATUS without product: show both packages in one message.
+  if (action === "STATUS" && !product) {
+    const lines: string[] = [
+      `Hello ${name || "Customer"},`,
+      "",
+      "Your package status:",
+      "",
+    ];
+
+    for (const key of PRODUCT_KEYS) {
+      const config = getChannelConfig(key);
+      const status = await getSubscriptionStatus(phone, key);
+      if (status.action === "ACTIVE") {
+        lines.push(
+          `✅ *${config.displayName}*: ACTIVE until ${formatDate(
+            status.subscription?.expiredAt
+          )}`
+        );
+      } else if (status.action === "EXPIRED") {
+        lines.push(
+          `⚠️ *${config.displayName}*: EXPIRED — send *RENEW ${key.toUpperCase()}*`
+        );
+      } else {
+        lines.push(
+          `➖ *${config.displayName}*: not subscribed — send *SUBSCRIBE ${key.toUpperCase()}*`
+        );
+      }
+    }
+
+    lines.push(
+      "",
+      "💻 At WebBotPro, we provide digital solutions to help your business grow.",
+      "🌐 Visit our Website: webbotpro.com"
+    );
+
+    return sendText(phone, lines.join("\n"));
+  }
+
+  // From here a product is always present.
+  const productKey = product as ProductKey;
+  const productName = getChannelConfig(productKey).displayName;
+  const subscriptionStatus = await getSubscriptionStatus(phone, productKey);
+  const displayName = subscriptionStatus.subscriber?.name || name || "Customer";
+
   if (action === "SUBSCRIBE") {
-    // Already active
     if (subscriptionStatus.action === "ACTIVE") {
       return sendAlreadyActiveText({
         phone,
         name: displayName,
         expiredAt: subscriptionStatus.subscription?.expiredAt || "",
+        productName,
       });
     }
 
-    // Expired → ask to renew
-    if (subscriptionStatus.action === "EXPIRED") {
-      return sendText(
-        phone,
-        [
-          "⚠️ Your subscription has expired.",
-          "",
-          "Please send *RENEW* to extend your subscription.",
-        ].join("\n")
-      );
-    }
-
-    // New user → payment instructions (activation is manual after payment)
-    return sendText(phone, SUBSCRIPTION_PAYMENT_MESSAGE);
+    // New or expired for this product: payment instructions for
+    // this package only (activation is manual after payment).
+    return sendText(phone, buildPaymentMessage(productKey));
   }
 
-  // ==========================================================
-  // STATUS
-  // ==========================================================
-  if (action === "STATUS") {
-    if (subscriptionStatus.action === "NOT_SUBSCRIBED") {
-      return sendStatusText({
-        phone,
-        name: displayName,
-        status: "NOT_SUBSCRIBED",
-      });
-    }
+  if (action === "RENEW") {
+    // User only gets payment instructions for this package.
+    // Admin extends + sends a fresh invite after payment.
+    return sendText(phone, buildPaymentMessage(productKey));
+  }
 
-    if (subscriptionStatus.action === "EXPIRED") {
-      return sendStatusText({
-        phone,
-        name: displayName,
-        status: "EXPIRED",
-      });
-    }
-
-    // ACTIVE
+  // STATUS <product>
+  if (subscriptionStatus.action === "NOT_SUBSCRIBED") {
     return sendStatusText({
       phone,
       name: displayName,
-      status: "ACTIVE",
-      expiredAt: subscriptionStatus.subscription?.expiredAt,
+      status: "NOT_SUBSCRIBED",
+      productName,
     });
   }
 
-  // ==========================================================
-  // RENEW
-  // ==========================================================
-  // User only gets payment instructions.
-  // Admin extends subscription + sends invite manually after payment.
-  if (action === "RENEW") {
-    return sendText(phone, SUBSCRIPTION_PAYMENT_MESSAGE);
+  if (subscriptionStatus.action === "EXPIRED") {
+    return sendStatusText({
+      phone,
+      name: displayName,
+      status: "EXPIRED",
+      productName,
+    });
   }
 
-  // ==========================================================
-  // FALLBACK
-  // ==========================================================
-  return sendText(phone, SUBSCRIPTION_PAYMENT_MESSAGE);
+  return sendStatusText({
+    phone,
+    name: displayName,
+    status: "ACTIVE",
+    expiredAt: subscriptionStatus.subscription?.expiredAt,
+    productName,
+  });
 }
 
 // ============================================================
