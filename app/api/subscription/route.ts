@@ -428,11 +428,13 @@ async function safeNotify(
 export async function POST(req: NextRequest) {
   console.log("========== SUBSCRIPTION API ==========");
 
-  // Admin-only: require Bearer ADMIN_SECRET (falls back to CRON_SECRET).
-  const adminSecret = process.env.ADMIN_SECRET || process.env.CRON_SECRET;
-  if (adminSecret) {
+  // Admin-only: accept Bearer ADMIN_SECRET or Bearer CRON_SECRET.
+  const secrets = [process.env.ADMIN_SECRET, process.env.CRON_SECRET].filter(
+    Boolean
+  ) as string[];
+  if (secrets.length > 0) {
     const auth = req.headers.get("authorization") || "";
-    if (auth !== `Bearer ${adminSecret}`) {
+    if (!secrets.some((secret) => auth === `Bearer ${secret}`)) {
       return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
   }
