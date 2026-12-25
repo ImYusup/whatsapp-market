@@ -482,7 +482,37 @@ export async function POST(req: NextRequest) {
     if (action === "SUBSCRIBE") {
       const result = await subscribe(phone, name, product);
 
-      // Sudah aktif → tidak generate link baru
+      // Sudah aktif tapi belum pernah join channel produk ini
+      // (mis. invite pertama gagal) → kirim invite baru.
+      const joinedAt =
+        product === "a1signal"
+          ? result.subscriber.a1signalJoinedAt
+          : result.subscriber.trendsignalJoinedAt;
+      if (result.action === "ALREADY_ACTIVE" && !joinedAt) {
+        let inviteMeta: { inviteLink?: string; expireAtIso?: string | null } =
+          {};
+        const notification = await safeNotify(async () => {
+          const invite = await generateInviteLink({
+            product,
+            memberLimit: 1,
+            expireHours: 48,
+            name: `${getChannelConfig(product).invitePrefix}${result.subscriber.subscriberId}`,
+          });
+          inviteMeta = {
+            inviteLink: invite.inviteLink,
+            expireAtIso: invite.expireAtIso,
+          };
+          await sendSubscriptionActivatedInvite({
+            phone: result.subscriber.phone,
+            name: result.subscriber.name || name || "Customer",
+            inviteLink: invite.inviteLink,
+            productName,
+          });
+        });
+        return Response.json({ ...result, invite: inviteMeta, notification });
+      }
+
+      // Sudah aktif dan sudah join → tidak generate link baru
       if (result.action === "ALREADY_ACTIVE") {
         const notification = await safeNotify(() =>
           sendAlreadyActiveText({
