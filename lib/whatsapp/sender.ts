@@ -393,6 +393,18 @@ function formatDateEN(iso: string): string {
 export async function sendSubscriptionActivatedInvite(data: InviteMessage) {
   const isA1 = (data.productName || "").toLowerCase().includes("a1");
   if (isA1) {
+    // Template first: free text is rejected outside the 24h window
+    // (error 131047), template messages are not.
+    const templateResult = await sendWhatsAppTemplate({
+      to: data.phone,
+      templateName: WHATSAPP_TEMPLATES.SUBSCRIPTION_ACTIVATED_INVITE,
+      languageCode: WHATSAPP_LANGUAGE,
+      parameters: [data.name || "Customer", data.inviteLink],
+    });
+    if (templateResult && (templateResult as { ok?: boolean }).ok !== false) {
+      return templateResult;
+    }
+    console.error("A1 template invite failed, fallback text:", templateResult);
     const text = [
       `Hello ${data.name || "Customer"},`,
       "",
