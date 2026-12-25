@@ -429,12 +429,14 @@ export async function POST(req: NextRequest) {
   console.log("========== SUBSCRIPTION API ==========");
 
   // Admin-only: accept Bearer ADMIN_SECRET or Bearer CRON_SECRET.
-  const secrets = [process.env.ADMIN_SECRET, process.env.CRON_SECRET].filter(
-    Boolean
-  ) as string[];
+  // Tolerate env values saved with a "Bearer " prefix or stray spaces.
+  const secrets = [process.env.ADMIN_SECRET, process.env.CRON_SECRET]
+    .map((value) => (value || "").trim().replace(/^Bearer\s+/i, "").trim())
+    .filter(Boolean);
   if (secrets.length > 0) {
-    const auth = req.headers.get("authorization") || "";
-    if (!secrets.some((secret) => auth === `Bearer ${secret}`)) {
+    const auth = (req.headers.get("authorization") || "").trim();
+    const token = auth.replace(/^Bearer\s+/i, "").trim();
+    if (!secrets.includes(token)) {
       return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
   }
