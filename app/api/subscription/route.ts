@@ -123,6 +123,9 @@ async function findSubscriber(phone: string) {
         name: row[2] || "",
         createdAt: row[3] || "",
         status: row[4] || "",
+        telegramUserId: row[5] || "",
+        trendsignalJoinedAt: row[7] || "",
+        a1signalJoinedAt: row[9] || "",
       };
     }
   }
@@ -189,6 +192,9 @@ async function subscribe(
       name,
       createdAt: now.toISOString(),
       status: "ACTIVE",
+      telegramUserId: "",
+      trendsignalJoinedAt: "",
+      a1signalJoinedAt: "",
     };
 
     await appendSheet(SHEETS.subscribers, [
