@@ -1,7 +1,7 @@
 // lib/telegram/commands-text.ts
 //
 // Static bot texts. Prices here are hardcoded wording
-// (TrendSignal Rp 100.000/month, A1Signal Rp 150.000/month);
+// (TrendSignal Rp 100.000/month, A1Signal Rp 200.000/month);
 // the *_PRICE_LABEL env vars only affect the WhatsApp messages.
 
 export const MSG = {
@@ -61,7 +61,7 @@ export const MSG = {
     "🎯 <b>A1Signal By WebBotPro</b>",
     "Manual micro-market updates and entry positions by admin —",
     "more powerful analysis, directly from admin.",
-    "💰 <b>Rp 150.000/month</b>",
+    "💰 <b>Rp 200.000/month</b>",
     "",
     "💳 <b>Payment</b>",
     "1. BCA – 7390748013 : Yusup Juniadi",

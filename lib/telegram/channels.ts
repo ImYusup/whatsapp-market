@@ -37,7 +37,7 @@ export const CHANNELS: Record<ProductKey, ChannelConfig> = {
     discussionGroupIdEnv: "TELEGRAM_A1_DISCUSSION_GROUP_ID",
     invitePrefix: "A1-",
     priceLabelEnv: "A1SIGNAL_PRICE_LABEL",
-    defaultPriceLabel: "Rp 150.000/month",
+    defaultPriceLabel: "Rp 200.000/month",
   },
 };
 

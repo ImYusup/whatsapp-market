@@ -48,7 +48,7 @@ Environment Variables), then redeploy:
 | `TELEGRAM_A1_CHANNEL_ID` | A1Signal channel (new, required for A1 invites/kicks) |
 | `TELEGRAM_A1_DISCUSSION_GROUP_ID` | A1Signal discussion group (new) |
 | `TRENDSIGNAL_PRICE_LABEL` | Optional, default `Rp 100.000/month` (WhatsApp messages) |
-| `A1SIGNAL_PRICE_LABEL` | Optional, default `Rp 150.000/month` (WhatsApp messages; A1 is priced higher for manual admin analysis) |
+| `A1SIGNAL_PRICE_LABEL` | Optional, default `Rp 200.000/month` (WhatsApp messages; A1 is priced higher for manual admin analysis) |
 
 Existing variables (`TELEGRAM_BOT_TOKEN`, Google Sheets, WhatsApp,
 `CRON_SECRET`, market providers) stay as they are. Note: the Telegram
